@@ -42,17 +42,29 @@
             <p v-if="modelsError" role="alert" class="input-error-text">{{ modelsError }} <button type="button" class="underline" @click="loadModels">{{ t('drawing.retry') }}</button></p>
           </div>
 
-          <div v-if="!isGrokModel" class="grid grid-cols-2 gap-3">
-            <div>
+          <div class="grid grid-cols-2 items-start gap-3">
+            <div :class="{ 'col-span-2': !isGrokModel }">
               <label for="drawing-size" class="input-label">{{ t('drawing.size') }}</label>
-              <select id="drawing-size" v-model="size" class="input" :disabled="generating">
+              <select v-if="isGrokModel" id="drawing-size" v-model="grokResolution" class="input" :disabled="generating">
                 <option value="auto">{{ t('drawing.auto') }}</option>
-                <option value="1024x1024">1024 × 1024</option>
-                <option value="1536x1024">1536 × 1024</option>
-                <option value="1024x1536">1024 × 1536</option>
+                <option value="1k">1K</option>
+                <option value="2k">2K</option>
               </select>
+              <template v-else>
+                <input id="drawing-size" v-model.trim="size" type="text" list="drawing-size-presets" class="input" :disabled="generating" :placeholder="t('drawing.auto')" aria-describedby="drawing-size-hint" spellcheck="false" />
+                <datalist id="drawing-size-presets">
+                  <option value="1024x1024" />
+                  <option value="1536x1024" />
+                  <option value="1024x1536" />
+                </datalist>
+                <p id="drawing-size-hint" class="input-hint">{{ t('drawing.sizeHint') }}</p>
+              </template>
             </div>
             <div>
+              <label for="drawing-count" class="input-label">{{ t('drawing.count') }}</label>
+              <input id="drawing-count" v-model.number="count" type="number" class="input" min="1" :max="maxImageCount" step="1" :disabled="generating" required />
+            </div>
+            <div v-if="!isGrokModel">
               <label for="drawing-quality" class="input-label">{{ t('drawing.quality') }}</label>
               <select id="drawing-quality" v-model="quality" class="input" :disabled="generating">
                 <option value="auto">{{ t('drawing.auto') }}</option>
@@ -177,7 +189,10 @@ const dragging = ref(false)
 const prompt = ref('')
 const model = ref('')
 const models = ref<string[]>([])
-const size = ref('auto')
+const size = ref('')
+const grokResolution = ref<'auto' | '1k' | '2k'>('auto')
+const count = ref<number | ''>(1)
+const maxImageCount = 10
 const quality = ref<DrawingTask['quality']>('auto')
 const generationStream = ref(true)
 const editStream = ref(false)
@@ -305,6 +320,9 @@ watch(() => props.userId, userId => {
   localTaskIds.clear()
   clearAttachments()
   prompt.value = ''
+  size.value = ''
+  grokResolution.value = 'auto'
+  count.value = 1
   formError.value = ''
   dragging.value = false
   adopting.value = false
@@ -377,6 +395,15 @@ async function generate() {
   const key = usableKey.value
   const text = prompt.value.trim()
   if (generating.value || !key || !model.value || !text || attachments.value.length > maxReferences.value) return
+  const n = count.value
+  if (n === '' || !Number.isInteger(n) || n < 1 || n > maxImageCount) return
+  const requestedSize = isGrokModel.value
+    ? grokResolution.value
+    : size.value.toLowerCase().replace(/\s*[x×]\s*/, 'x') || 'auto'
+  if (!isGrokModel.value && requestedSize !== 'auto' && !/^[1-9]\d*x[1-9]\d*$/.test(requestedSize)) {
+    formError.value = t('drawing.invalidSize')
+    return
+  }
   formError.value = ''
   generating.value = true
   const current = revision
@@ -385,7 +412,7 @@ async function generate() {
   controller = abort
   const files = attachments.value.map(item => item.file)
   const task: DrawingTask = {
-    id: crypto.randomUUID(), prompt: text, model: model.value, size: size.value,
+    id: crypto.randomUUID(), prompt: text, model: model.value, size: requestedSize,
     quality: quality.value, createdAt: Date.now(), status: 'running', error: null,
     inputImages: [], outputImages: []
   }
@@ -399,7 +426,7 @@ async function generate() {
   )
   try {
     const outputImages = await requestDrawing({
-      apiKey: key.key, model: task.model, prompt: task.prompt, size: task.size, quality: task.quality,
+      apiKey: key.key, model: task.model, prompt: task.prompt, size: task.size, quality: task.quality, count: n,
       imageFiles: files, stream: !isGrokModel.value && streamingPreview.value, signal: abort.signal,
       onPreview: image => { if (current === revision && !disposed && !abort.signal.aborted) preview.value = image }
     })

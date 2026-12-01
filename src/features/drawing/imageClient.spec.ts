@@ -8,6 +8,7 @@ const input = (imageFiles: File[], onPreview?: (dataUrl: string) => void) => ({
   model: 'gpt-image-2',
   prompt: '把参考图改成水彩画',
   size: 'auto',
+  count: 1,
   quality: 'auto' as const,
   imageFiles,
   stream: true,
@@ -32,7 +33,7 @@ describe('drawing gateway', () => {
     expect(await requestDrawing(input([file]))).toEqual([`data:image/png;base64,${image}`])
   })
 
-  it('sends multiple reference files intact and retains the final SSE image', async () => {
+  it('sends multiple reference files intact and retains all final SSE images', async () => {
     const first = new File(['first image'], 'front.png', { type: 'image/png' })
     const second = new File(['second image'], 'back.png', { type: 'image/png' })
     const previews: string[] = []
@@ -40,6 +41,7 @@ describe('drawing gateway', () => {
       start(controller) {
         const event = `data: ${JSON.stringify({ type: 'image_edit.partial_image', b64_json: image })}\n\n`
           + `data: ${JSON.stringify({ type: 'image_edit.completed', b64_json: image })}\n\n`
+          + `data: ${JSON.stringify({ type: 'image_edit.completed', b64_json: 'AQ==' })}\n\n`
         const bytes = new TextEncoder().encode(event)
         controller.enqueue(bytes.slice(0, 23))
         controller.enqueue(bytes.slice(23))
@@ -54,26 +56,28 @@ describe('drawing gateway', () => {
       expect(files).toEqual([first, second])
       expect((init.body as FormData).getAll('image[]')).toEqual([])
       expect((init.body as FormData).get('stream')).toBe('true')
+      expect((init.body as FormData).get('size')).toBe('1536x864')
+      expect((init.body as FormData).get('n')).toBe('2')
       return new Response(stream, { headers: { 'Content-Type': 'text/event-stream' } })
     })
     vi.stubGlobal('fetch', fetchMock)
 
-    const result = await requestDrawing(input([first, second], (dataUrl) => previews.push(dataUrl)))
+    const result = await requestDrawing({ ...input([first, second], dataUrl => previews.push(dataUrl)), size: '1536x864', count: 2 })
 
     expect(fetchMock).toHaveBeenCalledOnce()
     expect(previews).toEqual([`data:image/png;base64,${image}`])
-    expect(result).toEqual([`data:image/png;base64,${image}`])
+    expect(result).toEqual([`data:image/png;base64,${image}`, 'data:image/png;base64,AQ=='])
   })
 
-  it('uses JSON generation instead of image editing when no reference exists', async () => {
+  it('generates multiple images at a custom resolution without reference images', async () => {
     const fetchMock = vi.fn(async (url: string, init: RequestInit) => {
       expect(url).toBe('/v1/images/generations')
-      expect(JSON.parse(init.body as string)).toMatchObject({ prompt: '把参考图改成水彩画', stream: true })
-      return new Response(JSON.stringify({ data: [{ b64_json: image }] }), { headers: { 'Content-Type': 'application/json' } })
+      expect(JSON.parse(init.body as string)).toMatchObject({ prompt: '把参考图改成水彩画', size: '2048x1152', n: 2, stream: true })
+      return new Response(JSON.stringify({ data: [{ b64_json: image }, { b64_json: 'AQ==' }] }), { headers: { 'Content-Type': 'application/json' } })
     })
     vi.stubGlobal('fetch', fetchMock)
 
-    expect(await requestDrawing(input([]))).toEqual([`data:image/png;base64,${image}`])
+    expect(await requestDrawing({ ...input([]), size: '2048x1152', count: 2 })).toEqual([`data:image/png;base64,${image}`, 'data:image/png;base64,AQ=='])
   })
 
   it('shows a concise timeout instead of saving an HTML error page as the task error', async () => {
@@ -113,11 +117,15 @@ describe('drawing gateway', () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
       expect(url).toBe('/v1/images/generations')
       expect(init.headers).toEqual({ Authorization: 'Bearer sk-limited', 'Content-Type': 'application/json' })
-      expect(JSON.parse(init.body as string)).toEqual({ model: 'grok-imagine-image', prompt: '把参考图改成水彩画', response_format: 'b64_json' })
-      return new Response(JSON.stringify({ data: [{ b64_json: image }] }), { headers: { 'Content-Type': 'application/json' } })
+      expect(JSON.parse(init.body as string)).toEqual({
+        model: 'grok-imagine-image', prompt: '把参考图改成水彩画', response_format: 'b64_json', resolution: '2k', n: 2,
+      })
+      return new Response(JSON.stringify({ data: [{ b64_json: image }, { b64_json: 'AQ==' }] }), { headers: { 'Content-Type': 'application/json' } })
     }))
 
-    expect(await requestDrawing({ ...input([]), model: 'grok-imagine-image' })).toEqual([`data:image/png;base64,${image}`])
+    expect(await requestDrawing({ ...input([]), model: 'grok-imagine-image', size: '2k', count: 2 })).toEqual([
+      `data:image/png;base64,${image}`, 'data:image/png;base64,AQ==',
+    ])
   })
 
   it('sends Grok references as data URLs with base64 output requested and reads the image', async () => {

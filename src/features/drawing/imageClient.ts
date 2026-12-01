@@ -133,18 +133,17 @@ function uploadDataUrl(file: File): Promise<string> {
 export async function requestDrawing(request: DrawingRequest): Promise<string[]> {
   const edit = request.imageFiles.length > 0
   const grok = /^grok-imagine(?:$|-image)/i.test(request.model)
-  const fields = grok ? {
+  const fields = {
     model: request.model,
     prompt: request.prompt,
     response_format: 'b64_json',
-  } : {
-    model: request.model,
-    prompt: request.prompt,
-    size: request.size,
-    quality: request.quality,
-    output_format: 'png',
-    response_format: 'b64_json',
-    ...(request.stream ? { stream: true, partial_images: 2 } : {}),
+    ...(request.count > 1 ? { n: request.count } : {}),
+    ...(grok ? { resolution: request.size === 'auto' ? undefined : request.size } : {
+      size: request.size,
+      quality: request.quality,
+      output_format: 'png',
+      ...(request.stream ? { stream: true, partial_images: 2 } : {}),
+    }),
   }
   let body: BodyInit
   const headers: Record<string, string> = { Authorization: `Bearer ${request.apiKey}` }

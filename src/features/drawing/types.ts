@@ -16,6 +16,7 @@ export interface DrawingRequest {
   model: string
   prompt: string
   size: string
+  count: number
   quality: DrawingTask['quality']
   imageFiles: File[]
   stream: boolean
